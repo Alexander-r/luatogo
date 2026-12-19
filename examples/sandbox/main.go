@@ -66,9 +66,19 @@ func main() {
 		fmt.Println("script exited with code", lerr.ExitCode)
 	}
 
-	// A script stuck in a loop is stopped from a timer.
-	timer := time.AfterFunc(50*time.Millisecond, L.Interrupt)
-	defer timer.Stop()
-	_, err = L.DoString(`while true do end`)
-	fmt.Println("runaway script:", err)
+	// A script stuck in a loop is stopped, and cannot prevent it.
+	L.MaxRunTime = 50 * time.Millisecond
+	_, err = L.DoString(`while true do pcall(function() while true do end end) end`)
+	if errors.As(err, &lerr) && lerr.TimedOut {
+		fmt.Println("runaway script:", lerr.Value)
+	}
+
+	// Calls that need longer get their own limit.
+	err = L.WithMaxRunTime(5*time.Second, func() error {
+		_, err := L.DoString(`for i = 1, 1e5 do end print("long call done")`)
+		return err
+	})
+	if err != nil {
+		fmt.Println("error:", err)
+	}
 }

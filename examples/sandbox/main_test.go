@@ -9,5 +9,6 @@ func Example_main() {
 	// absolute:	false
 	// quitting
 	// script exited with code 3
-	// runaway script: [string "while true do end"]:1: interrupted!
+	// runaway script: [string "while true do pcall(function() while true do ..."]:1: time limit exceeded
+	// long call done
 }

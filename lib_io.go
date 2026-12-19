@@ -105,9 +105,9 @@ func (L *State) flushStdio() {
 }
 
 // Close releases resources of the state: it runs pending finalizers and
-// flushes standard output.
+// flushes standard output. The finalizers together may run for MaxRunTime.
 func (L *State) Close() {
-	L.runAllFinalizers()
+	L.protect(L.runAllFinalizers)
 	L.flushStdio()
 }
 

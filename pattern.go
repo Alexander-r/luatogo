@@ -257,6 +257,7 @@ func (ms *matchState) matchCapture(s int, l int) int {
 
 // match returns the end index of the match starting at s, or -1.
 func (ms *matchState) match(s, p int) int {
+	ms.L.poll() // backtracking can take exponential time
 	ms.matchdepth--
 	if ms.matchdepth == 0 {
 		ms.error("pattern too complex")

@@ -47,30 +47,22 @@ func (L *State) GetMetafield(v Value, event string) Value {
 // XPCall calls f in protected mode with a message handler, which receives
 // the error value at the point of the error (with the stack still
 // available, e.g. for tracebacks) and returns the value reported in the
-// resulting *Error.
+// resulting *Error. The handler is not called when the code is stopped
+// (see MaxRunTime and Interrupt) or exits.
 func (L *State) XPCall(f Value, handler Value, args ...any) (rets []Value, err error) {
-	vals := make([]Value, len(args))
-	for i, a := range args {
-		vals[i] = ToValue(a)
-	}
-	th := L.cur
-	ci := th.ci
-	th.ci = &callInfo{parent: ci, fn: hostFunction}
-	defer func() {
-		th.ci = ci
-		if r := recover(); r != nil {
-			e := L.exitError(r)
-			if e == nil {
-				panic(r)
-			}
-			rets, err = nil, e
+	ok := true
+	var errv Value
+	err = L.protect(func() {
+		vals := make([]Value, len(args))
+		for i, a := range args {
+			vals[i] = ToValue(a)
 		}
-	}()
-	rets, ok, errv := L.protectedCall(f, vals, handler)
-	if !ok {
-		return nil, &Error{Value: errv}
+		rets, ok, errv = L.protectedCall(f, vals, handler)
+	})
+	if err == nil && !ok {
+		err = &Error{Value: errv}
 	}
-	return rets, nil
+	return rets, err
 }
 
 // Traceback returns a traceback of the running thread, starting at level

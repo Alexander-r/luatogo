@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 // State is a Lua state: the global environment, the registry and the
@@ -27,6 +29,16 @@ type State struct {
 	// raise a "stack overflow" error.
 	MaxCallDepth int
 
+	// MaxRunTime limits how long each call from Go into Lua (DoString,
+	// Call, PCall, Resume, Get...) may run; 0, the default, means no
+	// limit. Code that runs longer is stopped, even inside pcall or a
+	// coroutine, and without closing its to-be-closed variables; the call
+	// returns an *Error with TimedOut set. Calls made by Go functions that
+	// Lua called share the limit of the outer call, and changes of
+	// MaxRunTime apply to the next call from outside. Go functions are not
+	// stopped while they run. See also WithMaxRunTime.
+	MaxRunTime time.Duration
+
 	// IgnoreEnv makes OpenLibs ignore environment variables such as
 	// LUA_PATH (like the -E option of the standalone interpreter).
 	IgnoreEnv bool
@@ -39,7 +51,18 @@ type State struct {
 	// state.
 	ExitProcess bool
 
+	// InterruptAsError makes Interrupt raise an ordinary Lua error, once,
+	// as Ctrl-C does in the standalone interpreter: scripts can catch it
+	// with pcall and go on running, and library functions (such as a slow
+	// string.find) end before it is raised. When it is false (the default), the
+	// code is stopped for good.
+	InterruptAsError bool
+
 	files *fileAccess // nil: unrestricted (see Files)
+
+	clock       runClock
+	timedOut    atomic.Bool // the running call exceeded MaxRunTime
+	interrupted atomic.Bool // Interrupt was called
 
 	warnOn     bool
 	warnBuf    strings.Builder
@@ -149,6 +172,11 @@ type Error struct {
 	// State.ExitProcess); ExitCode is the code it gave.
 	Exited   bool
 	ExitCode int
+
+	// TimedOut reports that the code ran longer than State.MaxRunTime,
+	// and Interrupted that it was stopped by State.Interrupt.
+	TimedOut    bool
+	Interrupted bool
 }
 
 func (e *Error) Error() string {
@@ -305,17 +333,21 @@ func (L *State) protect(f func()) (err error) {
 	th := L.cur
 	ci, depth, cdepth, nny, prot := th.ci, th.depth, th.cdepth, th.nny, th.protCI
 	th.protCI = th.ci
+	host := L.beginRun()
 	defer func() {
+		L.endRun(host)
 		th.protCI = prot
 		if r := recover(); r != nil {
-			e := L.exitError(r)
-			if e != nil {
+			if _, ok := r.(*coKill); ok {
 				th.ci, th.depth, th.cdepth, th.nny = ci, depth, cdepth, nny
 				th.errCI = nil
-				err = e
-				return
+				th.overflowing = false
+				if e := L.killError(r); e != nil {
+					err = e
+					return
+				}
 			}
-			e = toLuaError(L, r)
+			e := toLuaError(L, r)
 			th.errCI = nil
 			if e.Value == nil {
 				e = &Error{Value: "<no error object>"}
@@ -335,12 +367,14 @@ func (L *State) protect(f func()) (err error) {
 	return nil
 }
 
-// exitError finishes an os.exit that unwound to the host. It closes the
-// state if os.exit asked to; then, with ExitProcess, it ends the process,
-// else it returns the error the API call reports. It returns nil if r is
-// not an exit.
-func (L *State) exitError(r any) *Error {
+// killError returns the error an API call reports for code unwound by a
+// stop or by os.exit. For os.exit, it first closes the state if asked to
+// and, with ExitProcess, ends the process. It returns nil if r is neither.
+func (L *State) killError(r any) *Error {
 	k, ok := r.(*coKill)
+	if ok && k.stop != nil {
+		return k.stop
+	}
 	if !ok || !k.exit {
 		return nil
 	}

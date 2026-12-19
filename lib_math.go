@@ -3,6 +3,7 @@ package luatogo
 import (
 	"math"
 	"math/bits"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,11 +49,10 @@ func (r *randState) project(ran, n uint64) uint64 {
 	}
 }
 
-var seedCounter uint64
+var seedCounter atomic.Uint64 // shared by all states
 
 func randomSeed() uint64 {
-	seedCounter++
-	return uint64(time.Now().UnixNano()) ^ (seedCounter * 0x9E3779B97F4A7C15)
+	return uint64(time.Now().UnixNano()) ^ (seedCounter.Add(1) * 0x9E3779B97F4A7C15)
 }
 
 func (L *State) openMath() {

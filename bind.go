@@ -418,32 +418,53 @@ func (L *State) luaToGo(v Value, t reflect.Type) (reflect.Value, error) {
 		}
 		fn := v
 		return reflect.MakeFunc(t, func(in []reflect.Value) []reflect.Value {
-			args := make([]Value, len(in))
-			for i, a := range in {
-				args[i] = L.goToLua(a, nil)
-			}
-			rets := L.cur.call(fn, args, nil)
 			out := make([]reflect.Value, t.NumOut())
-			for i := range out {
-				ot := t.Out(i)
-				if ot == errorType {
-					out[i] = reflect.Zero(ot)
-					continue
-				}
-				var r Value
-				if i < len(rets) {
-					r = rets[i]
-				}
-				gv, err := L.luaToGo(r, ot)
+			if L.fromHost() {
+				// called later by the program, not while Lua runs: the
+				// error can only go to an error result
+				err := L.protect(func() { L.callback(fn, in, out, t) })
 				if err != nil {
-					L.errorf("bad result #%d from Lua callback (%s)", i+1, err)
+					n := len(out) - 1
+					if n < 0 || t.Out(n) != errorType {
+						panic(err)
+					}
+					for i := range n {
+						out[i] = reflect.Zero(t.Out(i))
+					}
+					out[n] = reflect.ValueOf(&err).Elem()
 				}
-				out[i] = gv
+				return out
 			}
+			L.callback(fn, in, out, t)
 			return out
 		}), nil
 	}
 	return bad()
+}
+
+// callback calls the Lua function fn for a Go function of type t.
+func (L *State) callback(fn Value, in, out []reflect.Value, t reflect.Type) {
+	args := make([]Value, len(in))
+	for i, a := range in {
+		args[i] = L.goToLua(a, nil)
+	}
+	rets := L.cur.call(fn, args, nil)
+	for i := range out {
+		ot := t.Out(i)
+		if ot == errorType {
+			out[i] = reflect.Zero(ot)
+			continue
+		}
+		var r Value
+		if i < len(rets) {
+			r = rets[i]
+		}
+		gv, err := L.luaToGo(r, ot)
+		if err != nil {
+			L.errorf("bad result #%d from Lua callback (%s)", i+1, err)
+		}
+		out[i] = gv
+	}
 }
 
 // ---------------------------------------------------------------------

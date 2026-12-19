@@ -216,6 +216,7 @@ func (th *thread) stackOverflow() {
 }
 
 func (th *thread) callGo(f *Function, args []Value, site *callSite, tail bool, extra int) []Value {
+	th.L.poll()
 	var ci *callInfo
 	if n := len(th.ciPool); n > 0 {
 		ci = th.ciPool[n-1]
@@ -239,6 +240,7 @@ func (th *thread) callGo(f *Function, args []Value, site *callSite, tail bool, e
 	}
 	rets, err := f.gofn(th.L, args)
 	if err != nil {
+		th.L.poll() // a stop passed on by a Go function must not become catchable
 		if e, ok := err.(*Error); ok {
 			panic(e)
 		}

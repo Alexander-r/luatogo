@@ -59,8 +59,9 @@ func (L *State) auxGetN(args []Value, n int, what int) int64 {
 	return L.lenInt(args[n-1])
 }
 
-// geti/seti respect metamethods.
+// geti/seti respect metamethods. All the loops over huge ranges use geti.
 func (L *State) geti(t Value, i int64) Value {
+	L.poll()
 	if tt, ok := t.(*Table); ok {
 		v := tt.GetInt(i)
 		if v != nil || tt.meta == nil {
@@ -237,6 +238,7 @@ func (s *sorter) set(i uint, v Value) {
 }
 
 func (s *sorter) less(a, b Value) bool {
+	s.L.poll()
 	if s.comp == nil {
 		if x, ok := a.(int64); ok {
 			if y, ok := b.(int64); ok {

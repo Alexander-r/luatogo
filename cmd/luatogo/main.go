@@ -372,6 +372,7 @@ func main() {
 	args, script := collectargs(argv)
 	L := luatogo.NewBare()
 	L.ExitProcess = true
+	L.InterruptAsError = true
 	if args == hasError {
 		printUsage(argv[script])
 		os.Exit(1)

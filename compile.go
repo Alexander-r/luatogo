@@ -252,6 +252,9 @@ func (c *compiler) blockWith(b *syntax.Block, tail func(*frame) bool) execFn {
 				if ctl != ctrlNone {
 					if ctl == ctrlGoto {
 						if j, ok := labels[fr.label]; ok {
+							if j <= i { // a loop
+								fr.safePoint(lines[i])
+							}
 							i = j
 							continue
 						}
@@ -320,9 +323,9 @@ func withClose(run execFn) execFn {
 	}
 }
 
-// safePoint runs pending finalizers and raises a pending interrupt (at
-// loop back edges). line is the loop's line, the position reported for an
-// interrupt.
+// safePoint runs pending finalizers and stops the code if requested (at
+// loop back edges). line is the loop's line, the position reported for a
+// stop.
 func (fr *frame) safePoint(line int) {
 	L := fr.th.L
 	if L.finPending.Load() != 0 {
@@ -943,6 +946,7 @@ func (c *compiler) numFor(x *syntax.NumForStmt) execFn {
 				return ctl
 			}
 			fi += fst
+			fr.safePoint(line)
 			if fr.th.hook != nil {
 				fr.th.lineHook(fr, line)
 				if (fst > 0 && fi <= flim) || (fst < 0 && fi >= flim) {
@@ -1062,6 +1066,7 @@ func (c *compiler) genFor(x *syntax.GenForStmt) execFn {
 					if th.hook != nil {
 						th.lineHook(fr, line)
 					}
+					fr.safePoint(line)
 				}
 			}
 		}
@@ -1097,6 +1102,7 @@ func (c *compiler) genFor(x *syntax.GenForStmt) execFn {
 			if th.hook != nil {
 				th.lineHook(fr, line)
 			}
+			fr.safePoint(line)
 		}
 	}
 	stateSet := make([]func(*frame, Value), 3)

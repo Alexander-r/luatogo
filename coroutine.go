@@ -25,15 +25,17 @@ type coMsg struct {
 	err  *Error
 	done bool
 	kill bool
-	exit *coKill // the coroutine called os.exit(code, true)
+	exit *coKill // os.exit or a stop: the resumer goes on unwinding
 }
 
-// coKill is the panic value used to unwind a coroutine being closed.
-// When silent is set (garbage-collected coroutine) no Lua code runs.
+// coKill is the panic value used to unwind code that Lua cannot keep
+// running: a coroutine being closed, os.exit, or a stop (see limit.go).
+// When silent is set (garbage-collected coroutine, stop) no Lua code runs.
 type coKill struct {
 	silent bool
-	exit   bool // os.exit: unwind everything up to the host
-	close  bool // os.exit(code, true): then close the state
+	stop   *Error // time limit or interrupt: unwind everything up to the host
+	exit   bool   // os.exit: unwind everything up to the host
+	close  bool   // os.exit(code, true): then close the state
 	code   int
 }
 
@@ -107,7 +109,7 @@ func (cs *coState) run(args []Value) {
 	defer func() {
 		if r := recover(); r != nil {
 			if k, ok := r.(*coKill); ok {
-				if k.exit {
+				if k.exit || k.stop != nil {
 					cs.yield <- coMsg{done: true, exit: k}
 					return
 				}
@@ -141,23 +143,19 @@ func toLuaErrorNoPanic(r any) *Error {
 
 // Resume resumes the coroutine with the given arguments. ok is false if
 // the coroutine raised an error, in which case the results hold the error
-// value. If the coroutine calls os.exit and Resume was called by the host
-// (not from Lua code), the coroutine is dead and the results hold
-// "exit status N" (see State.ExitProcess).
+// value. If the coroutine calls os.exit or is stopped (see MaxRunTime and
+// Interrupt) and Resume was called by the host (not from Lua code), the
+// coroutine is dead and the results hold the message of the *Error that
+// PCall would return.
 func (L *State) Resume(co *Coroutine, args ...Value) (rets []Value, ok bool) {
-	if L.cur == L.main && L.main.ci.parent == nil {
-		// called by the host: an os.exit must not unwind into it
-		defer func() {
-			if r := recover(); r != nil {
-				e := L.exitError(r)
-				if e == nil {
-					panic(r)
-				}
-				rets, ok = []Value{e.Value}, false
-			}
-		}()
+	if !L.fromHost() {
+		return L.resume(co, args...)
 	}
-	return L.resume(co, args...)
+	err := L.protect(func() { rets, ok = L.resume(co, args...) })
+	if e, isErr := err.(*Error); isErr {
+		return []Value{e.Value}, false
+	}
+	return rets, ok
 }
 
 func (L *State) resume(co *Coroutine, args ...Value) (rets []Value, ok bool) {
@@ -252,6 +250,9 @@ func (L *State) closeCoroutine(co *Coroutine) (bool, Value) {
 			msg := <-cs.yield
 			L.cur = prev
 			cs.status = coDead
+			if msg.exit != nil {
+				panic(msg.exit) // continue unwinding in the closer
+			}
 			if msg.err != nil {
 				return false, msg.err.Value
 			}

@@ -36,7 +36,7 @@ Runnable programs in [`examples/`](examples) show each part of the API;
 | [`extend`](examples/extend/main.go) | Go functions (raw and plain), Lua callbacks, Go errors |
 | [`bind`](examples/bind/main.go) | live binding of Go structs, methods, `Proxy` |
 | [`modules`](examples/modules/main.go) | `require`: Go modules, methods, lazy modules, embedded scripts |
-| [`sandbox`](examples/sandbox/main.go) | `SafeLibs`, `Files`, `os.exit`, stopping a runaway script |
+| [`sandbox`](examples/sandbox/main.go) | `SafeLibs`, `Files`, `os.exit`, time limits |
 | [`game`](examples/game/main.go) | a game loop: per-frame behaviours, coroutine sequences, reloading |
 
 Run one with `go run ./examples/game`.
@@ -65,8 +65,8 @@ helpers. They raise Lua errors as Go panics, which the calling script
 receives. Don't call them from elsewhere, such as a game loop, where
 nothing catches the panic.
 
-Two things are not caught: a script that never ends, unless something calls
-`L.Interrupt()` (see below), and one that uses up all the memory, which
+Two things need more care: a script that never ends, which only stops if you
+set a [time limit](#time-limits), and one that uses up all the memory, which
 makes Go end the process.
 
 A script that calls `os.exit` does not end your program: it stops, its
@@ -264,16 +264,49 @@ L := luatogo.New(luatogo.Libs("base", "string", "table", "math"))
   `os.rename`. The state does not close `root`.
 - Without options, `New()` opens everything with unrestricted file access.
   Host calls (`DoFile`, `LoadFile`) are never restricted.
-- Not covered yet: limits on running time and memory. `L.Interrupt()` can
-  stop a script from a timer, but a script can catch that error with
-  `pcall`.
+- Set a [time limit](#time-limits) too. Memory use is not limited yet.
+
+### Time limits
+
+`MaxRunTime` limits how long each call from Go into Lua may run, so that an
+endless loop cannot hang the program. It is off (0) by default.
+
+```go
+L.MaxRunTime = 50 * time.Millisecond
+_, err := L.Call("update", dt)
+var lerr *luatogo.Error
+if errors.As(err, &lerr) && lerr.TimedOut {
+    // stopped: "game.lua:12: time limit exceeded"; lerr.Traceback tells more
+}
+
+// another limit for the calls that need it (0: none)
+err = L.WithMaxRunTime(2*time.Second, func() error {
+    _, err := L.Call("generate_level", seed)
+    return err
+})
+```
+
+- Each call from Go has the whole limit for itself, also inside
+  `WithMaxRunTime`. Calls made by a Go function that Lua called are part of
+  the outer call and share its limit.
+- Scripts cannot catch the stop: it goes through `pcall` and coroutines, and
+  `__close` metamethods do not run. The state stays usable, but the script's
+  own data may be half-updated, so it is best not to call that script again.
+- The program waits until the limit is over. For long work in a game, run a
+  coroutine that yields regularly and `Resume` it once per frame: each
+  `Resume` has its own limit.
+- Go functions are not stopped while they run. This includes library
+  functions that wait, such as `os.execute` or reading from a pipe or the
+  terminal (`SafeLibs` has none of these), and `load` compiling a huge source.
+- `L.Interrupt()` stops the running code in the same way, from any goroutine
+  (`Interrupted` is set in the error), e.g. for a "stop" button. With
+  `L.InterruptAsError = true` it raises an ordinary Lua error instead, which
+  scripts can catch, as Ctrl-C does in the `luatogo` command.
 
 ### Other
 
 - `L.Stdout`, `L.Stderr`, `L.Stdin` redirect the standard streams.
 - `L.MaxCallDepth` limits recursion (default 200000).
-- `L.Interrupt()` stops running Lua code with an error (safe to call from
-  another goroutine).
 - `L.Close()` runs pending finalizers and flushes output.
 - A `State` must not be used from several goroutines at the same time;
   independent states can run in parallel.
@@ -294,6 +327,9 @@ L := luatogo.New(luatogo.Libs("base", "string", "table", "math"))
 - Call frames are reused from a per-coroutine pool when their results do
   not escape, and arguments of calls to Lua functions are written directly
   into the callee's frame.
+- Time limits and `Interrupt` set a flag that is polled at calls, loop
+  iterations and in long-running library functions; the code is then unwound
+  like by `os.exit`, which `pcall` does not stop.
 - Errors are Go panics carrying `*luatogo.Error`, recovered by `pcall` and
   at the API boundary.
 - Tables (`table.go`) have a slice for keys 1..n and an insertion-ordered

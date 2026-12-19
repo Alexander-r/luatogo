@@ -37,8 +37,7 @@ type gcState struct {
 	finDone     map[weakRef]bool // objects already finalized
 	finMu       sync.Mutex
 	finQueue    []pendingFin
-	finPending  atomic.Int32 // attention flag: finalizers queued or interrupt
-	interrupted atomic.Bool
+	finPending  atomic.Int32 // attention flag: finalizers queued or stop requested
 	inFinalizer bool
 	finSeq      int64            // marking order of finalizable objects
 	finLive     map[uintptr]bool // addresses of objects with a pending Go finalizer
@@ -295,8 +294,9 @@ func (L *State) popFinalizer() (Value, bool) {
 	L.finMu.Lock()
 	defer L.finMu.Unlock()
 	if len(L.finQueue) == 0 {
-		if !L.interrupted.Load() {
-			L.finPending.Store(0)
+		L.finPending.Store(0)
+		if L.stopRequested() { // perhaps just now, by another goroutine
+			L.finPending.Store(1)
 		}
 		return nil, false
 	}
@@ -316,19 +316,11 @@ func (L *State) popFinalizer() (Value, bool) {
 
 var gcSite = &callSite{name: "__gc", namewhat: "metamethod"}
 
-// Interrupt asks the running Lua code to stop: an "interrupted!" error is
-// raised at the next function call or loop iteration. It is safe to call
-// from another goroutine (e.g. a signal handler).
-func (L *State) Interrupt() {
-	L.interrupted.Store(true)
-	L.finPending.Store(1)
-}
-
-// runPendingFinalizers handles the attention flag: it raises a pending
-// interrupt and calls __gc for objects collected by Go.
+// runPendingFinalizers handles the attention flag: it stops the running
+// code if requested and calls __gc for objects collected by Go.
 func (L *State) runPendingFinalizers() {
-	if L.interrupted.Swap(false) {
-		L.runError(nil, "interrupted!")
+	if L.stopRequested() {
+		L.stop()
 	}
 	L.runFinalizers(false)
 }
