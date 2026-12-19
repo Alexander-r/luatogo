@@ -102,69 +102,88 @@ func pathKey(s string) Value {
 }
 
 // Get returns the value at a dotted path starting at the globals, e.g.
-// L.Get("player.pos.x"). It returns nil if the path does not exist.
-// Indexing goes through metamethods (and bound Go values).
+// L.Get("player.pos.x"). It returns nil if the path does not exist or
+// cannot be read (a value on the way is not a table, or a metamethod
+// fails). Indexing goes through metamethods (and bound Go values).
 func (L *State) Get(path string) Value {
-	return L.getPath(L.globals, path)
-}
-
-func (L *State) getPath(root Value, path string) (v Value) {
-	defer func() {
-		if r := recover(); r != nil {
-			if _, ok := r.(*Error); !ok {
-				panic(r)
-			}
-			v = nil
-		}
-	}()
-	v = root
-	for _, p := range splitPath(path) {
-		if v == nil {
-			return nil
-		}
-		v = L.index(v, pathKey(p), nil)
+	var v Value
+	if L.protect(func() { v = L.walkPath(splitPath(path)) }) != nil {
+		return nil
 	}
 	return v
 }
+
+// walkPath returns the value at a path starting at the globals, or nil if
+// the path does not exist. Other failures raise a Lua error.
+func (L *State) walkPath(parts []string) Value {
+	var v Value = L.globals
+	for i, p := range parts {
+		if v == nil {
+			return nil
+		}
+		v = L.index(v, pathKey(p), pathInfo(parts[:i]))
+	}
+	return v
+}
+
+// pathInfo describes the value at a path, for errors about indexing it.
+func pathInfo(parts []string) *opInfo {
+	switch len(parts) {
+	case 0:
+		return nil
+	case 1:
+		return &opInfo{d1: "global '" + parts[0] + "'"}
+	}
+	return &opInfo{d1: "field '" + strings.Join(parts, ".") + "'"}
+}
+
+var errEmptyPath = errors.New("luatogo: empty path")
 
 // Set sets the value at a dotted path starting at the globals, e.g.
 // L.Set("config.width", 800). Missing intermediate tables are created.
 // Go values are converted with ToValue: numbers become int64 or float64,
 // slices and maps become new tables (copies). To share a Go variable with
 // Lua use Bind instead.
-func (L *State) Set(path string, v any) {
-	L.setPath(L.globals, path, v)
-}
-
-func (L *State) setPath(root Value, path string, v any) {
+//
+// It returns an error, and leaves the value unset, if a value on the path
+// is not a table (a script may have replaced it), if a bound Go variable
+// cannot hold the value, or if a metamethod fails. In a Go function called
+// by Lua, return that error to raise it in the script.
+func (L *State) Set(path string, v any) error {
 	parts := splitPath(path)
 	if len(parts) == 0 {
-		return
+		return errEmptyPath
 	}
-	t := root
-	for _, p := range parts[:len(parts)-1] {
-		next := L.getPath(t, p)
-		if next == nil {
-			nt := &Table{}
-			L.SetIndex(t, pathKey(p), nt)
-			next = nt
+	return L.protect(func() {
+		val := ToValue(v)
+		last := len(parts) - 1
+		var t Value = L.globals
+		for i, p := range parts[:last] {
+			info := pathInfo(parts[:i])
+			next := L.index(t, pathKey(p), info)
+			if next == nil {
+				next = &Table{}
+				L.setIndex(t, pathKey(p), next, info)
+			}
+			t = next
 		}
-		t = next
-	}
-	L.SetIndex(t, pathKey(parts[len(parts)-1]), ToValue(v))
+		L.setIndex(t, pathKey(parts[last]), val, pathInfo(parts[:last]))
+	})
 }
 
-// Delete removes the value at a dotted path (sets it to nil).
-func (L *State) Delete(path string) {
+// Delete removes the value at a dotted path (sets it to nil). Deleting a
+// path that does not exist does nothing. Errors are those of Set.
+func (L *State) Delete(path string) error {
 	parts := splitPath(path)
 	if len(parts) == 0 {
-		return
+		return errEmptyPath
 	}
-	parent := L.getPath(L.globals, strings.Join(parts[:len(parts)-1], "."))
-	if parent == nil {
-		return
-	}
-	L.SetIndex(parent, pathKey(parts[len(parts)-1]), nil)
+	return L.protect(func() {
+		last := len(parts) - 1
+		if parent := L.walkPath(parts[:last]); parent != nil {
+			L.setIndex(parent, pathKey(parts[last]), nil, pathInfo(parts[:last]))
+		}
+	})
 }
 
 // IsSet reports whether the path holds a non-nil value.

@@ -194,7 +194,7 @@ func (L *State) checkOption(args []Value, n int, def string, opts []string) int 
 }
 
 // ToString converts any value to a string as the tostring function does
-// (using __tostring and __name).
+// (using __tostring and __name). Like Index, it raises Lua errors as panics.
 func (L *State) ToString(v Value) string {
 	if tm := L.metafield(v, "__tostring"); tm != nil {
 		L.cur.nny++
@@ -239,9 +239,10 @@ func (L *State) ToString(v Value) string {
 
 // Register sets a global Go function. fn may be a GoFunc (or a function
 // with the same signature) or any Go function, which is wrapped using
-// reflection to convert arguments and results.
-func (L *State) Register(name string, fn any) {
-	L.Set(name, L.NewGoFunction(name, fn))
+// reflection to convert arguments and results. name may be a dotted path;
+// errors are those of Set.
+func (L *State) Register(name string, fn any) error {
+	return L.Set(name, L.NewGoFunction(name, fn))
 }
 
 // NewGoFunction creates a Lua function from a Go function. See Register.

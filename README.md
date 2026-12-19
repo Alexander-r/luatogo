@@ -51,9 +51,23 @@ fn, err := L.Load(src, "=chunkname")    // compile only
 rets, err = L.PCall(fn, args...)
 ```
 
-Every API call that runs Lua code returns a Go `error`; Lua errors are
-`*luatogo.Error`, with the Lua error value in `Value` and a stack traceback
-in `Traceback`. Lua errors never escape as Go panics.
+The calls that run Lua code from Go (`DoString`, `DoFile`, `Call`,
+`PCall`...) and those that change variables (`Set`, `Delete`, `Register`,
+`Bind`) return a Go `error`, so a broken script cannot crash the program.
+Lua errors are `*luatogo.Error`, with the Lua error value in `Value` and a
+stack traceback in `Traceback`. A Go panic in a function called by Lua
+becomes a Lua error too.
+
+The exception is the group of functions meant for Go functions that Lua
+calls: `CallValue`, `Index`, `SetIndex`, `Len`, `Equal`, `LessThan`,
+`Arith`, `ToString`, `ArgError`, `TypeError` and the `Check*`/`Opt*`
+helpers. They raise Lua errors as Go panics, which the calling script
+receives. Don't call them from elsewhere, such as a game loop, where
+nothing catches the panic.
+
+Two things are not caught: a script that never ends, unless something calls
+`L.Interrupt()` (see below), and one that uses up all the memory, which
+makes Go end the process.
 
 A script that calls `os.exit` does not end your program: it stops, its
 to-be-closed variables are closed, and the call that ran it returns an
@@ -84,16 +98,23 @@ Go and Lua see the same tables, so changes on either side are visible
 immediately.
 
 ```go
-L.Set("config.window.width", 800)       // creates config and config.window
-w := L.MustInt("config.window.width")   // 800
+err := L.Set("config.window.width", 800)   // creates config and config.window
+w := L.MustInt("config.window.width")      // 800
 title, err := L.GetString("config.title")  // ErrNotFound / ErrWrongType
-L.Delete("config.title")
-t := L.Globals()                        // *Table: RawGet, RawSet, GetInt, GetStr, Len, Next, ForEach...
+err = L.Delete("config.title")
+t := L.Globals()                           // *Table: RawGet, RawSet, GetInt, GetStr, Len, Next, ForEach...
 ```
 
 `Set` converts Go values with `ToValue`: all integer types become
 `int64`, slices, maps and structs are copied into new tables. `ToGo`
 converts back (tables become `[]any` or `map[string]any`).
+
+`Set` and `Delete` fail if a script has replaced a table on the path: after
+`config = 5`, setting `config.window.width` returns "attempt to index a
+number value (global 'config')". They also fail if a bound Go variable
+cannot hold the value or a metamethod raises an error. `Get` returns nil in
+such cases, and `GetInt`, `GetString`... return `ErrNotFound`. Inside a Go
+function called by Lua, return the error to raise it in the script.
 
 ### Binding Go variables
 

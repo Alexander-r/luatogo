@@ -288,6 +288,20 @@ func skipShebang(s string) string {
 // PCall calls f (a function or any callable value) in protected mode.
 // Arguments are converted from Go values as with Set.
 func (L *State) PCall(f Value, args ...any) (rets []Value, err error) {
+	err = L.protect(func() {
+		vals := make([]Value, len(args))
+		for i, a := range args {
+			vals[i] = ToValue(a)
+		}
+		rets = L.cur.call(f, vals, nil)
+	})
+	return rets, err
+}
+
+// protect runs f, which may run Lua code, for an API call. It returns an
+// error raised by f as an *Error, with the running thread restored to its
+// state before the call.
+func (L *State) protect(f func()) (err error) {
 	th := L.cur
 	ci, depth, cdepth, nny, prot := th.ci, th.depth, th.cdepth, th.nny, th.protCI
 	th.protCI = th.ci
@@ -298,7 +312,7 @@ func (L *State) PCall(f Value, args ...any) (rets []Value, err error) {
 			if e != nil {
 				th.ci, th.depth, th.cdepth, th.nny = ci, depth, cdepth, nny
 				th.errCI = nil
-				rets, err = nil, e
+				err = e
 				return
 			}
 			e = toLuaError(L, r)
@@ -311,19 +325,14 @@ func (L *State) PCall(f Value, args ...any) (rets []Value, err error) {
 			}
 			th.ci, th.depth, th.cdepth, th.nny = ci, depth, cdepth, nny
 			th.overflowing = false
-			rets = nil
 			err = e
 		}
 	}()
-	vals := make([]Value, len(args))
-	for i, a := range args {
-		vals[i] = ToValue(a)
-	}
 	// the host (Go) caller appears as a C function in tracebacks
 	th.ci = &callInfo{parent: th.ci, fn: hostFunction}
-	rets = th.call(f, vals, nil)
+	f()
 	th.ci = ci
-	return rets, nil
+	return nil
 }
 
 // exitError finishes an os.exit that unwound to the host. It closes the

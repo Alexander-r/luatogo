@@ -285,7 +285,8 @@ func (L *State) Call(name string, args ...any) ([]Value, error) {
 }
 
 // CallValue calls a function value from inside a Go function invoked by
-// Lua. Errors propagate as Lua errors (they are not returned).
+// Lua. Errors propagate as Lua errors: they are raised as panics, not
+// returned. Outside such a function use PCall.
 func (L *State) CallValue(f Value, args ...Value) []Value {
 	return L.cur.call(f, args, nil)
 }

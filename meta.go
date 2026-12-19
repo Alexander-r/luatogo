@@ -166,6 +166,11 @@ func (L *State) indexStr(o Value, k string, kv Value, info *opInfo) Value {
 }
 
 // Index returns o[k], invoking metamethods.
+//
+// Index, SetIndex, Arith, Equal, LessThan, Len, ToString and CallValue are
+// meant for Go functions called by Lua: they raise Lua errors as panics,
+// which the calling script receives. Go code outside such a function should
+// use calls that return an error (PCall, Set...) instead.
 func (L *State) Index(o, k Value) Value { return L.index(o, k, nil) }
 
 func (L *State) index(o, k Value, info *opInfo) Value {
@@ -205,7 +210,8 @@ func (L *State) index(o, k Value, info *opInfo) Value {
 	return nil
 }
 
-// SetIndex performs o[k] = v, invoking metamethods.
+// SetIndex performs o[k] = v, invoking metamethods. Like Index, it raises
+// Lua errors as panics.
 func (L *State) SetIndex(o, k, v Value) { L.setIndex(o, k, v, nil) }
 
 func (L *State) setIndex(o, k, v Value, info *opInfo) {
@@ -348,6 +354,7 @@ func isBitOp(op int) bool { return op >= opBAnd && op <= opShr || op == opBNot }
 
 // Arith performs a binary arithmetic operation, as the Lua operators do.
 // op is one of "+", "-", "*", "%", "^", "/", "//", "&", "|", "~", "<<", ">>".
+// Like Index, it raises Lua errors as panics.
 func (L *State) Arith(op string, a, b Value) Value {
 	ops := map[string]int{"+": opAdd, "-": opSub, "*": opMul, "%": opMod, "^": opPow,
 		"/": opDiv, "//": opIDiv, "&": opBAnd, "|": opBOr, "~": opBXor, "<<": opShl, ">>": opShr}
@@ -582,7 +589,8 @@ func (L *State) bnot(a Value, info *opInfo) Value {
 // ---------------------------------------------------------------------
 // Comparison
 
-// Equal compares two values with the == operator (using __eq).
+// Equal compares two values with the == operator (using __eq). Like
+// Index, it raises Lua errors as panics.
 func (L *State) Equal(a, b Value) bool { return L.equals(a, b) }
 
 func (L *State) equals(a, b Value) bool {
@@ -733,7 +741,8 @@ func numLessEq(a, b Value) (res bool, ok bool) {
 	return false, false
 }
 
-// LessThan compares two values with the < operator.
+// LessThan compares two values with the < operator. Like Index, it
+// raises Lua errors as panics.
 func (L *State) LessThan(a, b Value) bool { return L.lessThan(a, b, nil) }
 
 func (L *State) lessThan(a, b Value, info *opInfo) bool {
@@ -779,7 +788,8 @@ func (L *State) orderMeta(a, b Value, ev string, info *opInfo) bool {
 // ---------------------------------------------------------------------
 // Length and concatenation
 
-// Len returns the length of v as the # operator does.
+// Len returns the length of v as the # operator does. Like Index, it raises
+// Lua errors as panics.
 func (L *State) Len(v Value) Value { return L.length(v, nil) }
 
 func (L *State) length(v Value, info *opInfo) Value {

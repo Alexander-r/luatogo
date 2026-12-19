@@ -764,7 +764,7 @@ func (L *State) Bind(path string, ptr any) error {
 	}
 	parts := splitPath(path)
 	if len(parts) == 0 {
-		return fmt.Errorf("luatogo: empty path")
+		return errEmptyPath
 	}
 	parentPath := strings.Join(parts[:len(parts)-1], ".")
 	var parent Value = L.globals
@@ -772,7 +772,9 @@ func (L *State) Bind(path string, ptr any) error {
 		parent = L.Get(parentPath)
 		if parent == nil {
 			t := &Table{}
-			L.Set(parentPath, t)
+			if err := L.Set(parentPath, t); err != nil {
+				return err
+			}
 			parent = t
 		}
 	}
