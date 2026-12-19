@@ -1,0 +1,10 @@
+# binaries
+/luatogo
+*.exe
+*.test
+*.out
+
+# Editors
+.idea/
+.vscode/
+*.swp
